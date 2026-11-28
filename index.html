@@ -59,7 +59,7 @@ section { padding-block: 72px; }
 .nav { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 10; padding-top: 14px; }
 .nav-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: rgba(255,255,255,0.82); backdrop-filter: blur(12px); border: 1px solid var(--line); border-radius: 999px; padding: 8px 8px 8px 20px; }
 .nav b { font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
-.nav-links { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.nav-links { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .nav-links a { text-decoration: none; font-size: 14px; font-weight: 500; padding: 8px 14px; border-radius: 999px; color: var(--muted); }
 .nav-links a:hover { background: var(--tint); color: var(--ink); }
 
@@ -102,6 +102,27 @@ section { padding-block: 72px; }
 .stat { padding: 22px; border-radius: var(--r-md); }
 .stat b { display: block; font-size: clamp(30px, 3.4vw, 40px); font-weight: 800; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
 .stat span { display: block; color: var(--muted); font-size: 14px; margin-top: 8px; }
+
+/* ---- Ask: the nav pill turns into a search bar, the answer drops below it ---- */
+.ask-btn { flex: none; font: 600 14px/1 var(--sans); padding: 10px 16px; border-radius: 999px; border: 0; background: var(--ink); color: #fff; cursor: pointer; transition: background .2s ease; }
+.ask-btn:hover { background: var(--sea); }
+.ask-bar { display: none; flex: 1; min-width: 0; align-items: center; gap: 8px; }
+.ask-bar input { flex: 1; min-width: 0; font: 400 15.5px/1.4 var(--sans); padding: 8px 4px; border: 0; background: transparent; color: var(--ink); outline: none; }
+.ask-bar .go { flex: none; font: 500 12px/1 var(--mono); color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; cursor: pointer; }
+.ask-bar .go:disabled { cursor: wait; opacity: .5; }
+.nav.asking .nav-links > a { display: none; }
+.nav.asking .ask-bar { display: flex; animation: reveal .45s cubic-bezier(.2,.8,.2,1); }
+.nav.asking .nav-inner { border-color: var(--sea); box-shadow: 0 0 0 4px rgba(15,124,147,.12); }
+.nav-inner { transition: border-color .3s ease, box-shadow .3s ease; }
+@keyframes reveal { from { clip-path: inset(0 0 0 100%); opacity: 0; } }
+.ask-out { position: absolute; top: 100%; left: 20px; right: 20px; margin-top: 8px; padding: 18px 22px; background: rgba(255,255,255,.92); backdrop-filter: blur(12px); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: 0 24px 60px -28px rgba(23,26,33,.35); animation: drop .4s cubic-bezier(.2,.8,.2,1); }
+.nav:not(.asking) .ask-out, .ask-out:has(.answer:empty) { display: none; }
+@keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
+.ask-out .answer { white-space: pre-wrap; }
+.ask-out .answer.thinking { color: var(--muted); }
+.ask-out .answer.error { color: #a12828; }
+.ask-out .note { color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+@media (max-width: 600px) { .nav.asking .nav-inner > b { display: none; } }
 
 /* ---- Certifications ---- */
 .certs { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
@@ -301,6 +322,16 @@ footer { padding-block: 28px 48px; display: flex; justify-content: space-between
       <a href="#manage">Management</a>
       <a class="keep" href="#contact">Contact</a>
     </div>
+    <form class="ask-bar" id="ask-form">
+      <label for="ask-q" style="position:absolute;left:-9999px">Ask a question about Oussema</label>
+      <input id="ask-q" name="question" maxlength="500" required autocomplete="off" placeholder="Ask anything about my experience…">
+      <button class="go" type="submit">Ask ↵</button>
+    </form>
+    <button class="ask-btn" id="ask-toggle" type="button" aria-expanded="false" aria-controls="ask-form">Ask me</button>
+  </div>
+  <div class="ask-out">
+    <p class="answer" id="ask-a" aria-live="polite"></p>
+    <p class="note">AI-generated from this portfolio with Gemini. It can make mistakes; check the CV for details.</p>
   </div>
 </nav>
 
@@ -711,6 +742,31 @@ footer { padding-block: 28px 48px; display: flex; justify-content: space-between
     const select = () => getSelection().selectAllChildren(b.closest('.crow').querySelector('dd a'));
     navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy).then(done, select) : select();
   }));
+  // Ask about me: the Worker in ask-worker/ holds the Gemini key and answers from this page
+  const ASK_URL = 'https://portfolio-ask.oussema-laamiri.workers.dev';
+  const nav = document.querySelector('.nav'), askToggle = document.getElementById('ask-toggle');
+  const setAsking = on => {
+    nav.classList.toggle('asking', on);
+    askToggle.setAttribute('aria-expanded', on);
+    askToggle.textContent = on ? 'Close' : 'Ask me';
+    if (on) document.getElementById('ask-q').focus(); else askToggle.focus();
+  };
+  askToggle.addEventListener('click', () => setAsking(!nav.classList.contains('asking')));
+  nav.addEventListener('keydown', e => { if (e.key === 'Escape' && nav.classList.contains('asking')) setAsking(false); });
+  document.getElementById('ask-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'), out = document.getElementById('ask-a');
+    btn.disabled = true; out.className = 'answer thinking'; out.textContent = 'Thinking…';
+    try {
+      const res = await fetch(ASK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: e.target.question.value }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      out.className = 'answer'; out.textContent = data.answer;
+    } catch (err) {
+      out.className = 'answer error'; // only show messages the Worker sent; network/parse errors get a generic one
+      out.textContent = err.name === 'Error' && err.message ? err.message : 'Something went wrong, please try again.';
+    } finally { btn.disabled = false; }
+  });
   // SMIL animations ignore CSS, so pause them for reduced motion
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('svg').forEach(s => s.pauseAnimations && s.pauseAnimations());
 </script>
